@@ -2,7 +2,8 @@
 
 # OrderFlow — Gestor de Pedidos Full-Stack
 
-**OrderFlow** es una aplicación full-stack diseñada e implementada para la materia **Ingeniería de Software III**. Es un sistema ligero, mantenible y limpio de gestión interna de productos y pedidos, estructurado bajo **Clean / Hexagonal Architecture** en el backend y una interfaz dinámica en **React + TypeScript + Vite** en el frontend.
+**OrderFlow** es una aplicación full-stack diseñada e implementada para llevar a la practica un ciclo completo de CICD (Continous Delivery).
+Es un sistema ligero, mantenible y limpio de gestión interna de productos y pedidos, estructurado bajo **Clean / Hexagonal Architecture** en el backend y una interfaz dinámica en **React + TypeScript + Vite** en el frontend.
 
 ---
 
