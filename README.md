@@ -1,9 +1,114 @@
-[![CI](https://github.com/SantinoSchiavoni/ingsoft3-tp01/actions/workflows/ci.yml/badge.svg)](https://github.com/SantinoSchiavoni/ingsoft3-tp01/actions/workflows/ci.yml)
+[![CI](https://github.com/SantinoSchiavoni/OrderFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/SantinoSchiavoni/OrderFlow/actions/workflows/ci.yml)
 
 # OrderFlow — Gestor de Pedidos Full-Stack
 
-**OrderFlow** es una aplicación full-stack diseñada e implementada para llevar a la practica un ciclo completo de CICD (Continous Delivery).
-Es un sistema ligero, mantenible y limpio de gestión interna de productos y pedidos, estructurado bajo **Clean / Hexagonal Architecture** en el backend y una interfaz dinámica en **React + TypeScript + Vite** en el frontend.
+**OrderFlow** es un proyecto para llevar a la práctica un ciclo completo de **CI/CD con Continuous Delivery**, **Infraestructura como Código** y **DevSecOps** sobre una aplicación full-stack de gestión de productos y pedidos (React + NestJS + PostgreSQL). Nació como trabajo integrador de Ingeniería de Software III.
+
+## ✨ Qué demuestra este proyecto
+
+| Práctica | Cómo está resuelto |
+| :--- | :--- |
+| **Flujo de trabajo** | Historias como issues y sprints en GitHub Projects; todo cambio entra por PR; releases SemVer |
+| **CI** | GitHub Actions en cada PR y push a `main`, con `main` protegida |
+| **Quality gate** | El pipeline falla si la cobertura de la lógica de negocio baja del 70% |
+| **Build once, deploy many** | Imágenes Docker inmutables (`sha-<commit>`) en GHCR; QA y PROD corren la misma |
+| **CD** | QA automático; PROD detrás de la aprobación manual de un environment |
+| **Testing en el pipeline** | Unitarios, integración y E2E (Playwright) contra QA |
+| **IaC** | Terraform para un entorno PREPROD efímero (Neon + Render) |
+| **DevSecOps** | Dependabot, CodeQL, Secret Scanning y Push Protection |
+| **Observabilidad** | Sentry, UptimeRobot y `/health` con versión y commit |
+
+---
+
+## 🔁 Pipeline CI/CD
+
+```mermaid
+flowchart LR
+    PR["Pull Request / push a main"] --> B["build-backend<br/>tests + coverage"]
+    PR --> F["build-frontend<br/>tests + coverage"]
+    B -->|solo main| R[("GHCR<br/>sha-commit")]
+    F -->|solo main| R
+    R --> QA["deploy-qa<br/>+ smoke test"]
+    QA --> I["integración<br/>API real"]
+    I --> E["E2E<br/>Chromium"]
+    E --> G{"Aprobación<br/>manual"}
+    G --> P["deploy-prod<br/>+ smoke test"]
+```
+
+Definido en [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+- **Los PR verifican, solo `main` publica y despliega.**
+- **Tests dentro de Docker:** se usa una etapa `test` del mismo Dockerfile que genera la imagen, con caché de capas en GitHub Actions.
+- **Orden fail-fast:** si la API falla en integración, no se gasta un navegador en el E2E.
+- **Smoke test por commit:** espera a que `/health` devuelva el SHA de la corrida, así no da verde contra la versión anterior.
+- **Mismo artefacto en todos lados:** el frontend no hornea la URL de la API; Nginx la recibe en `BACKEND_URL` al arrancar.
+- **Evidencia descargable:** reportes de coverage y de Playwright como artefactos de cada corrida.
+
+### Entornos
+
+| Entorno | Cómo se despliega | Base de datos (Neon) |
+| :--- | :--- | :--- |
+| QA | Automático al mergear a `main` | `app_qa` |
+| PROD | Con aprobación manual | `app_prod` |
+| PREPROD | A demanda con Terraform | Proyecto propio, descartable |
+
+### Versionado y rollback
+
+Releases con SemVer (`v1.0.0` a `v9.0.0`). Para volver atrás se redespliega la imagen `sha-<commit>` anterior, sin reconstruir. En un ensayo de rollback en Render la API tardó 70 s y el frontend 21 s. El rollback de código **no** revierte migraciones de base de datos.
+
+---
+
+## 🧪 Estrategia de testing
+
+| Nivel | Herramienta | Dónde corre | Cantidad |
+| :--- | :--- | :--- | :--- |
+| Unitarios backend | Jest | Contenedor en CI | 20 |
+| Unitarios frontend | Vitest | Contenedor en CI | 19 |
+| Integración de API | Playwright (`request`) | QA | 3 |
+| End-to-end | Playwright (Chromium) | QA | 3 |
+
+El umbral del 70% se mide sobre la **lógica de negocio**, no sobre todo el código: en el backend, el dominio y los casos de uso de crear, confirmar y cancelar pedidos; en el frontend, `src/utils`. Controladores, persistencia y UI se verifican con integración y E2E.
+
+---
+
+## 🏗️ Infraestructura como Código
+
+[`infra/`](infra/) crea con Terraform un entorno PREPROD completo: proyecto, rol y base en Neon, y los servicios de API y frontend en Render a partir de las imágenes de GHCR.
+
+- Providers con versión fija (`neon` 0.18.0, `render` 1.9.1).
+- La cadena de conexión y la URL de la API salen de los recursos creados, sin copiar y pegar.
+- Credenciales por variables de entorno, nunca en el repo.
+- Se ejecuta a mano, fuera del pipeline.
+
+```bash
+export NEON_API_KEY=...  RENDER_API_KEY=...  RENDER_OWNER_ID=...
+cd infra
+terraform init
+terraform plan
+terraform apply
+terraform destroy   # el entorno es descartable
+```
+
+> Para usarlo en otra cuenta hay que cambiar el `org_id` de Neon en `main.tf`.
+
+---
+
+## 🔐 DevSecOps y observabilidad
+
+- **SAST:** CodeQL (default setup) sobre JavaScript/TypeScript y los workflows.
+- **Secretos:** Secret Scanning y Push Protection; los deploy hooks viven en los environments de GitHub.
+- **Dependencias:** Dependabot revisa cada mes npm (backend y frontend) y GitHub Actions, con las actualizaciones menores y parches agrupados.
+- **Errores y performance:** Sentry en backend y frontend. La telemetría detectó que `POST /api/orders` tenía un P95 de 1,71 s, y quedó registrado como mejora en el [issue #57](https://github.com/SantinoSchiavoni/OrderFlow/issues/57).
+- **Disponibilidad:** UptimeRobot contra `/health` (se pausa fuera de las pruebas para no consumir el free tier).
+
+---
+
+## 🧭 Limitaciones y próximos pasos
+
+- Hay un solo QA compartido: dos merges seguidos pueden pisarse. La salida sería entornos efímeros por PR.
+- El pipeline todavía no corre el linter.
+- El despliegue es un reemplazo en Render; Blue-Green es la estrategia propuesta, no implementada.
+- Bajar el P95 de creación de pedidos a menos de 500 ms.
 
 ---
 
@@ -15,7 +120,11 @@ Es un sistema ligero, mantenible y limpio de gestión interna de productos y ped
 
 ---
 
-## 🛠️ Stack Tecnológico
+## 🛠️ Aplicación
+
+Backend en capas (dominio, aplicación, infraestructura, presentación), con máquina de estados para pedidos y descuento de stock transaccional.
+
+### Stack
 
 | Capa | Tecnología |
 | :--- | :--- |
@@ -49,6 +158,7 @@ VITE_API_URL="http://localhost:3000"
 Inicia toda la infraestructura (**PostgreSQL**, **Backend NestJS** y **Frontend Nginx**) con un solo comando:
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -82,84 +192,19 @@ npm run dev
 
 ---
 
-## 🧬 Testing y Cobertura de Código (Quality Gate)
-
-OrderFlow cuenta con suites de pruebas unitarias con estructura **AAA (Arrange, Act, Assert)**, tests parametrizados (`it.each`), casos de error y **mocks obligatorios** con verificación de interacción, respaldados por un **Quality Gate del 70%** de cobertura en líneas y ramas.
-
-### 1. Backend (NestJS + Jest)
+## 🧪 Correr los tests en local
 
 ```bash
-cd backend
-
-# Ejecutar tests unitarios
-npm test
-
-# Ejecutar tests con modo detallado (ver los 18 tests)
-npm test -- --verbose
-
-# Ejecutar tests con cobertura y verificar el umbral del 70%
-npm run test:cov
-
-# Abrir el reporte visual HTML en tu navegador
-xdg-open coverage/lcov-report/index.html
+cd backend  && npm ci && npx prisma generate && npm run test:cov   # Jest
+cd frontend && npm ci && npm run test:cov                          # Vitest
 ```
 
-> **Con Docker (desde la raíz del proyecto):**
-> ```bash
-> docker run --rm -v "$(pwd)/backend/coverage:/out" backend-test:ci
-> xdg-open backend/coverage/lcov-report/index.html
-> ```
-
----
-
-### 2. Frontend (React + Vite + Vitest)
+Con la app levantada (`docker compose up -d --build`):
 
 ```bash
 cd frontend
-
-# Ejecutar tests unitarios
-npm test
-
-# Ejecutar tests con cobertura y verificar el umbral del 70%
-npm run test:cov
-
-# Abrir el reporte visual HTML en tu navegador
-xdg-open coverage/index.html
-```
-
-> **Con Docker (desde la raíz del proyecto):**
-> ```bash
-> docker run --rm -e COVERAGE_DIR=/salida/reporte \
->   -v "$(pwd)/frontend/coverage:/salida" frontend-test:ci
-> xdg-open frontend/coverage/reporte/index.html
-> ```
-
----
-
-### 3. Reportes en CI / GitHub Actions
-En cada ejecución del pipeline de GitHub Actions:
-- Se publica una tabla resumen con el porcentaje de líneas, ramas y funciones directamente en el **Job Summary** (`$GITHUB_STEP_SUMMARY`).
-- Se genera y almacena el reporte HTML interactivo completo como **artefacto descargable** (`coverage-backend` y `coverage-frontend`).
-- Si la cobertura cae por debajo del **70%**, el pipeline falla automáticamente con código de salida `1` y bloquea el Pull Request.
-
----
-
-### 4. Pruebas de Integración y End-to-End (Playwright — TP7)
-
-Con la infraestructura iniciada localmente (por ejemplo con `docker compose up -d`):
-
-```bash
-cd frontend
-
-# Ejecutar las dos suites juntas (6 tests en total: API + Navegador):
+npx playwright install chromium
 API_BASE_URL=http://localhost:3000 E2E_BASE_URL=http://localhost:41777 npx playwright test
-
-# O ejecutar cada suite por separado:
-API_BASE_URL=http://localhost:3000 npx playwright test e2e/api.spec.js        # Integración (sin browser)
-E2E_BASE_URL=http://localhost:41777 npx playwright test e2e/pedidos.spec.js   # E2E (Chromium real)
-
-# Abrir el reporte visual HTML interactivo:
-npx playwright show-report
 ```
 
 ---
@@ -185,5 +230,5 @@ npx playwright show-report
 
 ---
 
-## 📄 Registro de Decisiones
-Las decisiones de la materia y de arquitectura de OrderFlow se documentan en [`decisiones.md`](decisiones.md).
+## 📄 Decisiones
+El porqué de cada decisión, con los problemas encontrados y su evidencia, está en [`decisiones.md`](decisiones.md).
