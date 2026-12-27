@@ -97,7 +97,7 @@ terraform destroy   # el entorno es descartable
 
 - **SAST:** CodeQL (default setup) sobre JavaScript/TypeScript y los workflows.
 - **Secretos:** Secret Scanning y Push Protection; los deploy hooks viven en los environments de GitHub.
-- **Dependencias:** Dependabot revisa cada mes npm (backend y frontend) y GitHub Actions, con las actualizaciones menores y parches agrupados.
+- **Dependencias:** Dependabot cubrió npm (backend y frontend) y GitHub Actions durante el desarrollo. Hoy está desactivado (`dependabot.yml.disabled`) porque el proyecto ya no se mantiene; el pipeline de CI/CD sigue completo.
 - **Errores y performance:** Sentry en backend y frontend. La telemetría detectó que `POST /api/orders` tenía un P95 de 1,71 s, y quedó registrado como mejora en el [issue #57](https://github.com/SantinoSchiavoni/OrderFlow/issues/57).
 - **Disponibilidad:** UptimeRobot contra `/health` (se pausa fuera de las pruebas para no consumir el free tier).
 
